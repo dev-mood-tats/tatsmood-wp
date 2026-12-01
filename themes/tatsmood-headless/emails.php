@@ -192,3 +192,26 @@ add_filter(
 		return preg_replace( '~</head>~i', $head . '</head>', $message, 1 );
 	}
 );
+
+/**
+ * Respuestas de los clientes a tatsmood@gmail.com.
+ *
+ * Los correos salen con el remitente de WooCommerce → Ajustes → Correos (una dirección del
+ * dominio, p. ej. noreply@tatsmood.com: así los aceptan mejor Gmail y Outlook), pero si el
+ * cliente pulsa «Responder», le escribe a Tat en su Gmail. Solo en los correos al cliente:
+ * en los avisos a la tienda (nuevo pedido…) WooCommerce ya pone el correo del cliente.
+ */
+const TATSMOOD_REPLY_TO = 'tatsmood@gmail.com';
+
+add_filter(
+	'woocommerce_email_headers',
+	static function ( $headers, $email_id, $object, $email = null ) {
+		if ( ! $email instanceof WC_Email || ! $email->is_customer_email() ) {
+			return $headers;
+		}
+		$headers = preg_replace( '/^Reply-To:.*(\r?\n)?/mi', '', (string) $headers );
+		return $headers . 'Reply-To: tatsmood <' . TATSMOOD_REPLY_TO . ">\r\n";
+	},
+	20,
+	4
+);
