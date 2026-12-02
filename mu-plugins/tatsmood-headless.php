@@ -212,3 +212,31 @@ add_filter(
  * una décima más, a cambio de que la web (que solo vacía su caché) lo muestre enseguida.
  */
 add_filter( 'woocommerce_webhook_deliver_async', '__return_false' );
+
+/**
+ * 6. Vista previa de productos en la web de Next.js.
+ * El botón «Vista previa» de un producto (también en borrador) abre la ficha con el diseño
+ * real de la web, en /preview/product/<id>, en vez de la página de WordPress. El enlace va
+ * firmado con TATSMOOD_REVALIDATE_SECRET (el mismo secreto que WC_WEBHOOK_SECRET en Next.js)
+ * y caduca a las 24 h: sin la firma, nadie puede ver un borrador.
+ * Enseña lo último guardado: en un producto ya publicado, guarda antes de previsualizar.
+ */
+add_filter(
+	'preview_post_link',
+	static function ( $link, $post ) {
+		if ( ! $post instanceof WP_Post || 'product' !== $post->post_type || ! defined( 'TATSMOOD_REVALIDATE_SECRET' ) ) {
+			return $link;
+		}
+		$expires = time() + DAY_IN_SECONDS;
+		$token   = hash_hmac( 'sha256', "product:{$post->ID}:{$expires}", TATSMOOD_REVALIDATE_SECRET );
+		return add_query_arg(
+			array(
+				'expires' => $expires,
+				'token'   => $token,
+			),
+			tatsmood_frontend_url( '/preview/product/' . $post->ID )
+		);
+	},
+	20,
+	2
+);
