@@ -842,6 +842,21 @@ add_filter(
 			}
 			unset( $img );
 		}
+		// Fotos de ACF (hover y shootings) ya resueltas, junto al producto. Next.js las pide
+		// normalmente a /wp/v2/media, pero WordPress no enseña ahí las fotos subidas a un
+		// producto en borrador (su «padre» aún no es público) y en la vista previa no salían.
+		// La API de WooCommerce va con las claves del servidor, así que no expone nada nuevo.
+		if ( $response instanceof WP_REST_Response && ! empty( $response->data['id'] ) ) {
+			$media = array();
+			foreach ( array( 'imagen_hover', 'shoot_1', 'shoot_2', 'shoot_3', 'shoot_4' ) as $key ) {
+				$id  = absint( get_post_meta( (int) $response->data['id'], $key, true ) );
+				$img = $id ? tatsmood_image( $id ) : null;
+				if ( $img ) {
+					$media[] = array( 'id' => $id ) + $img;
+				}
+			}
+			$response->data['tatsmood_media'] = $media;
+		}
 		return $response;
 	}
 );
