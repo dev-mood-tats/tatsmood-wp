@@ -329,3 +329,30 @@ add_action(
 	},
 	1
 );
+
+/*
+ * Píxel de Meta en el checkout, solo con permiso. El banner de cookies está en la web
+ * (tatsmood.com) y guarda la elección en la cookie «tm_consent» para todo el dominio, así
+ * que aquí se lee la misma: sin permiso de cookies de publicidad («targeting»), el plugin de
+ * Meta no carga el píxel ni manda eventos (tampoco por la API de conversiones).
+ */
+function tatsmood_has_ad_consent(): bool {
+	if ( empty( $_COOKIE['tm_consent'] ) || ! is_string( $_COOKIE['tm_consent'] ) ) {
+		return false;
+	}
+	$consent = json_decode( wp_unslash( $_COOKIE['tm_consent'] ), true ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+	return is_array( $consent ) && ! empty( $consent['targeting'] );
+}
+
+add_filter(
+	'facebook_for_woocommerce_integration_pixel_enabled',
+	static function ( $enabled ) {
+		// En el admin y en las tareas programadas no se toca. En el resto (también las
+		// peticiones del checkout a la API, que llevan las cookies del navegador) manda el permiso.
+		if ( is_admin() || wp_doing_cron() ) {
+			return $enabled;
+		}
+		return $enabled && tatsmood_has_ad_consent();
+	},
+	20
+);
