@@ -179,7 +179,10 @@ add_action(
 			$path = '/';
 		}
 
-		wp_redirect( tatsmood_frontend_url( $path ), 302 ); // phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect
+		// Con los parámetros de la URL (fbclid, utm_…): si un anuncio o el catálogo de Meta
+		// enlaza a shop.tatsmood.com, la atribución llega intacta a la web.
+		$query = (string) wp_parse_url( $_SERVER['REQUEST_URI'] ?? '', PHP_URL_QUERY ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		wp_redirect( tatsmood_frontend_url( $path ) . ( '' !== $query ? '?' . $query : '' ), 302 ); // phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect
 		exit;
 	},
 	20
@@ -239,4 +242,90 @@ add_filter(
 	},
 	20,
 	2
+);
+
+/**
+ * 7. Meta (Facebook/Instagram): píxel y catálogo con la web de Next.js.
+ *
+ * El catálogo lo sincroniza el plugin «Meta for WooCommerce». Para que los eventos del
+ * píxel de la web (ViewContent, AddToCart: components/MetaPixel.tsx en Next.js) se emparejen
+ * con los productos del catálogo, Next.js necesita el mismo identificador que usa el plugin
+ * para cada producto («retailer id»: «SKU_id» o «wc_post_id_id»). Se lo damos ya calculado
+ * en la API de WooCommerce (campo «meta_content_id», en productos y en variaciones).
+ */
+function tatsmood_meta_content_id( $product ): string {
+	if ( ! $product instanceof WC_Product ) {
+		return '';
+	}
+	// La misma función que usa el plugin, si está activo (así coincide siempre).
+	if ( class_exists( 'WC_Facebookcommerce_Utils' ) && method_exists( 'WC_Facebookcommerce_Utils', 'get_fb_retailer_id' ) ) {
+		return (string) WC_Facebookcommerce_Utils::get_fb_retailer_id( $product );
+	}
+	$sku = (string) $product->get_sku();
+	return '' !== $sku ? $sku . '_' . $product->get_id() : 'wc_post_id_' . $product->get_id();
+}
+
+foreach ( array( 'woocommerce_rest_prepare_product_object', 'woocommerce_rest_prepare_product_variation_object' ) as $tatsmood_hook ) {
+	add_filter(
+		$tatsmood_hook,
+		static function ( $response, $product ) {
+			if ( $response instanceof WP_REST_Response ) {
+				$response->data['meta_content_id'] = tatsmood_meta_content_id( $product );
+			}
+			return $response;
+		},
+		20,
+		2
+	);
+}
+
+/*
+ * Enlaces del catálogo de Meta a la ficha en la web (tatsmood.com/product/…), no a
+ * shop.tatsmood.com: el anuncio lleva directo a la página buena, sin redirección.
+ * (Si el plugin no aplicara este filtro, la redirección del apartado 3 lleva igualmente
+ * a la ficha, ahora con los parámetros del anuncio.)
+ */
+add_filter(
+	'facebook_for_woocommerce_integration_prepare_product',
+	static function ( $data, $id = 0 ) {
+		$product = wc_get_product( $id );
+		if ( is_array( $data ) && $product ) {
+			$parent      = $product->get_parent_id() ? wc_get_product( $product->get_parent_id() ) : $product;
+			$data['url'] = tatsmood_frontend_url( '/product/' . ( $parent ? $parent->get_slug() : $product->get_slug() ) );
+		}
+		return $data;
+	},
+	20,
+	2
+);
+
+/*
+ * AddToCart sin duplicar. El carrito de la web se llena desde el servidor de Next.js por la
+ * Store API (con la cabecera «Cart-Token»), y en ese momento el plugin de Meta mandaría su
+ * propio AddToCart desde el servidor, sin los datos del visitante (cookie _fbp, navegador…).
+ * El AddToCart bueno ya lo manda el píxel desde el navegador en la web, así que el del
+ * plugin se quita solo en esas peticiones. En el checkout de WordPress no se toca nada:
+ * InitiateCheckout y Purchase siguen siendo del plugin.
+ */
+add_action(
+	'woocommerce_add_to_cart',
+	static function () {
+		$uri = (string) ( $_SERVER['REQUEST_URI'] ?? '' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		if ( empty( $_SERVER['HTTP_CART_TOKEN'] ) || false === strpos( $uri, '/wc/store/' ) ) {
+			return;
+		}
+		global $wp_filter;
+		if ( empty( $wp_filter['woocommerce_add_to_cart'] ) ) {
+			return;
+		}
+		foreach ( $wp_filter['woocommerce_add_to_cart']->callbacks as $priority => $callbacks ) {
+			foreach ( $callbacks as $callback ) {
+				$fn = $callback['function'];
+				if ( is_array( $fn ) && 'inject_add_to_cart_event' === ( $fn[1] ?? '' ) ) {
+					remove_action( 'woocommerce_add_to_cart', $fn, $priority );
+				}
+			}
+		}
+	},
+	1
 );
